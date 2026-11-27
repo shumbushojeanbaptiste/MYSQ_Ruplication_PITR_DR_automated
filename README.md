@@ -1,4 +1,7 @@
-# MySQL Disaster Recovery Lab — Setup, Backup, Restore and PITR Runbook
+# MySQL Disaster Recovery Lab
+
+Runbook for setup, backup, restore, and point-in-time recovery (PITR) using Windows,
+PowerShell, and Docker Desktop.
 
 **Environment:** Windows + PowerShell + Docker Desktop  
 **Database:** MySQL Community Server 8.4.13  
@@ -6,11 +9,31 @@
 **Cost:** Free / Open Source  
 **Purpose:** Practice MySQL replication, backup, disaster recovery, Point-in-Time Recovery (PITR), and RPO/RTO measurement.
 
-**Documentation status:** Setup, replication, full backup and full restore tested. Binary-log archives have been copied and hashed. PITR replay remains unverified; the current container image does not include `mysqlbinlog`.
+> **Status:** Setup, replication, full backup, and full restore tested. Binary-log archives
+> have been copied and hashed. PITR replay remains unverified; the current container image
+> does not include `mysqlbinlog`.
 
 ---
 
-# 1. Project Objectives
+## Contents
+
+- [1. Project Objectives](#1-project-objectives)
+- [2. Prerequisites](#2-prerequisites)
+- [3. Project Directory Structure](#3-project-directory-structure)
+- [4. Deploy MySQL Instances](#4-deploy-mysql-instances)
+- [5. GTID Replication](#5-gtid-replication)
+- [6. Full Backup](#6-full-backup)
+- [7. Binary-log Archival](#7-binary-log-archival)
+- [8. Restore Testing](#8-restore-testing)
+- [9. Point-in-Time Recovery (PITR)](#9-point-in-time-recovery-pitr)
+- [10. RPO and RTO Measurement](#10-rpo-and-rto-measurement)
+- [11. Operational Safety Checklist](#11-operational-safety-checklist)
+- [12. Current Project Progress](#12-current-project-progress)
+- [13. Future Improvements](#13-future-improvements)
+
+---
+
+## 1. Project Objectives
 
 This lab demonstrates how to:
 
@@ -24,7 +47,7 @@ This lab demonstrates how to:
 8. Verify backup integrity.
 9. Measure Recovery Point Objective (RPO) and Recovery Time Objective (RTO).
 
-## 1.1 Architecture
+### 1.1 Architecture
 
 | Instance | Container | Host port | Server ID | Purpose |
 |---|---|---:|---:|---|
@@ -35,7 +58,7 @@ This lab demonstrates how to:
 
 All containers use MySQL 8.4.
 
-## 1.2 Architecture overview
+### 1.2 Architecture overview
 
 ```text
                     Applications
@@ -72,7 +95,7 @@ All containers use MySQL 8.4.
 
 ---
 
-# 2. Prerequisites
+## 2. Prerequisites
 
 Install:
 
@@ -99,7 +122,7 @@ cd C:\mysql-dr-lab
 
 ---
 
-# 3. Project Directory Structure
+## 3. Project Directory Structure
 
 The project uses this directory structure:
 
@@ -133,7 +156,7 @@ mkdir config -Force
 mkdir logs -Force
 ```
 
-## 3.1 Environment variables
+### 3.1 Environment variables
 
 The `.env` file contains the credentials used by the lab.
 
@@ -159,7 +182,7 @@ Use the actual values configured in your environment.
 
 ---
 
-# 4. Phase 1 — Deploy MySQL Instances
+## 4. Deploy MySQL Instances
 
 The [Compose file](compose.yaml) is the source of truth for the four MySQL services, their server IDs, ports, settings, network, and persistent data volumes. The primary also mounts `.\backups` at `/backups` for backup and binlog files.
 
@@ -185,9 +208,9 @@ docker compose ps
 
 ---
 
-# 5. Phase 2 — GTID Replication
+## 5. GTID Replication
 
-## 5.1 Verify MySQL server IDs
+### 5.1 Verify MySQL server IDs
 
 Run on each instance:
 
@@ -209,7 +232,7 @@ Expected server IDs:
 | DR | 103 |
 | Recovery | 104 |
 
-## 5.2 Create the replication user
+### 5.2 Create the replication user
 
 Execute on the primary:
 
@@ -224,7 +247,7 @@ TO 'repl_user'@'%';
 
 Use the actual configured replication password.
 
-## 5.3 Configure replica and DR
+### 5.3 Configure replica and DR
 
 Execute on both replica and DR:
 
@@ -256,7 +279,7 @@ Seconds_Behind_Source: 0
 
 `Seconds_Behind_Source` is not a complete measure of replication health. Check both replication threads and the reported errors.
 
-## 5.4 Test replication
+### 5.4 Test replication
 
 On the primary:
 
@@ -287,13 +310,13 @@ The inserted record should appear on both instances.
 
 ---
 
-# 6. Phase 3 — Full Backup
+## 6. Full Backup
 
 The lab uses native MySQL `mysqldump`.
 
 This is a logical backup: database structures and data are exported as SQL statements.
 
-## 6.1 Create a dedicated backup user
+### 6.1 Create a dedicated backup user
 
 Execute on the primary:
 
@@ -318,7 +341,7 @@ SHOW GRANTS FOR 'backup_user'@'%';
 
 This is a lab account. In production, restrict account access and privileges according to the backup architecture.
 
-## 6.2 Configure the backup mount
+### 6.2 Configure the backup mount
 
 The backup bind mount is defined under `mysql-primary` in [compose.yaml](compose.yaml). Edit that file if you need to change the mount or add environment variables.
 
@@ -330,7 +353,7 @@ docker compose up -d --force-recreate mysql-primary
 
 This preserves the named database volume.
 
-## 6.3 Full backup script
+### 6.3 Full backup script
 
 Use the maintained [full-backup script](scripts/backup-full.ps1) from the project directory:
 
@@ -342,7 +365,7 @@ Run:
 
 The script reads credentials from the resolved Compose configuration, runs `mysqldump` in the primary container, and writes the SQL dump and SHA-256 manifest under `backups`. Ensure the `backups\full` and `backups\checksums` directories exist first.
 
-## 6.4 Verify backup integrity
+### 6.4 Verify backup integrity
 
 ```powershell
 $backup = Get-ChildItem .\backups\full\full_*.sql |
@@ -370,7 +393,7 @@ else {
 }
 ```
 
-## 6.5 Inspect backup recovery coordinates
+### 6.5 Inspect backup recovery coordinates
 
 The backup includes the binary-log position captured by `--source-data=2`.
 
@@ -408,7 +431,7 @@ These coordinates identify the point from which subsequent binary-log events can
 
 ---
 
-# 7. Phase 3 — Binary Log Archival
+## 7. Binary-log Archival
 
 Binary logs record database changes and are essential for PITR.
 
@@ -423,7 +446,7 @@ binlog_expire_logs_seconds = 604800
 The retention period is seven days.
 The archival script is manual; run it regularly and before source logs reach the retention limit. No scheduled archival or off-site copy is configured.
 
-## 7.1 Rotate the current binary log
+### 7.1 Rotate the current binary log
 
 ```sql
 FLUSH BINARY LOGS;
@@ -433,7 +456,7 @@ SHOW BINARY LOGS;
 
 The newest log is active. Do not archive it as a completed immutable log.
 
-## 7.2 Binary-log archival script
+### 7.2 Binary-log archival script
 
 Use the maintained [binary-log archival script](scripts/archive-binlogs.ps1) from the project directory:
 
@@ -447,7 +470,7 @@ The script reads credentials from the resolved Compose configuration, rotates th
 
 The script copies raw binlog files; it does not require `mysqlbinlog`. Existing files are skipped by filename and are not compared to the source automatically.
 
-## 7.3 Verify archived files
+### 7.3 Verify archived files
 
 List:
 
@@ -500,7 +523,7 @@ Do not purge source binary logs until the archive has been verified and retained
 
 ---
 
-# 8. Phase 4 — Restore Testing
+## 8. Restore Testing
 
 The recovery instance is:
 
@@ -511,13 +534,13 @@ Host port: 3310
 Server ID: 104
 ```
 
-## 8.1 Check all containers
+### 8.1 Check all containers
 
 ```powershell
 docker compose ps
 ```
 
-## 8.2 Verify recovery instance
+### 8.2 Verify recovery instance
 
 ```powershell
 docker compose exec mysql-recovery `
@@ -532,7 +555,7 @@ Expected:
 VERSION()    8.4.13
 ```
 
-## 8.3 Select the backup
+### 8.3 Select the backup
 
 ```powershell
 $backup = Get-ChildItem .\backups\full\full_*.sql |
@@ -548,7 +571,7 @@ $backup | Select-Object Name, Length, LastWriteTime
 
 Choose the latest valid backup.
 
-## 8.4 Copy backup into the recovery instance
+### 8.4 Copy backup into the recovery instance
 
 ```powershell
 docker compose cp `
@@ -564,7 +587,7 @@ Verify:
 docker compose exec mysql-recovery ls -lh /tmp/restore.sql
 ```
 
-## 8.5 Restore the database
+### 8.5 Restore the database
 
 ```powershell
 docker compose exec -T mysql-recovery sh -c `
@@ -573,7 +596,7 @@ docker compose exec -T mysql-recovery sh -c `
 
 If the command fails, stop and investigate. Do not use `--force` to hide SQL errors.
 
-## 8.6 Verify the restored databases
+### 8.6 Verify the restored databases
 
 ```powershell
 docker compose exec mysql-recovery `
@@ -598,9 +621,9 @@ docker compose exec mysql-recovery `
 
 ---
 
-# 9. Phase 4 — Point-in-Time Recovery (PITR)
+## 9. Point-in-Time Recovery (PITR)
 
-## 9.1 Objective
+### 9.1 Objective
 
 PITR allows a database to be restored to a point between the full backup and the current time.
 
@@ -615,7 +638,7 @@ Example:
 
 We want the database as it existed immediately before the accidental deletion.
 
-## 9.2 Create a PITR test table
+### 9.2 Create a PITR test table
 
 Connect to the primary:
 
@@ -645,7 +668,7 @@ EXIT;
 
 Expected: three records.
 
-## 9.3 Archive logs containing the inserts
+### 9.3 Archive logs containing the inserts
 
 Rotate the binary log:
 
@@ -659,7 +682,7 @@ Archive closed logs:
 .\scripts\archive-binlogs.ps1
 ```
 
-## 9.4 Simulate accidental deletion
+### 9.4 Simulate accidental deletion
 
 Connect to primary:
 
@@ -689,7 +712,7 @@ docker compose exec mysql-primary mysql -uroot -p -e "FLUSH BINARY LOGS;"
 .\scripts\archive-binlogs.ps1
 ```
 
-## 9.5 Identify the backup coordinate
+### 9.5 Identify the backup coordinate
 
 Select the intended full backup:
 
@@ -714,7 +737,7 @@ Record:
 
 These are the starting coordinates for replay.
 
-## 9.6 Inspect and validate PITR logs
+### 9.6 Inspect and validate PITR logs
 
 The current MySQL container does not include `mysqlbinlog`; use a separate environment with a compatible MySQL 8.4 `mysqlbinlog` client. The archived files are raw binlogs and can be read from `backups\binlogs`.
 
@@ -749,7 +772,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Use the backup's recorded coordinates to narrow the log range when appropriate. Look for the `pitr_test` inserts and the row-delete event for ID 3. With ROW-based binary logging, a DELETE may appear as a row event rather than an ordinary SQL `DELETE` statement.
 
-## 9.7 Replay logs up to the recovery point
+### 9.7 Replay logs up to the recovery point
 
 **Pending verification — no replay command has been validated for this lab. Do not execute a replay until the exact starting coordinate and complete deletion transaction have been identified.**
 
@@ -768,9 +791,9 @@ Do not use the archive script as a replay tool: it only copies closed logs. Vali
 
 ---
 
-# 10. RPO and RTO Measurement
+## 10. RPO and RTO Measurement
 
-## 10.1 RPO — Recovery Point Objective
+### 10.1 RPO — Recovery Point Objective
 
 RPO measures how much data can be lost, expressed as time.
 
@@ -785,7 +808,7 @@ RPO = 2 minutes 30 seconds
 
 In this lab, calculate RPO using the latest successfully recoverable transaction before the failure point.
 
-## 10.2 RTO — Recovery Time Objective
+### 10.2 RTO — Recovery Time Objective
 
 RTO measures how long it takes to restore service.
 
@@ -808,7 +831,7 @@ RTO = Service Available Time - Failure Detection Time
 
 Measure actual times during the recovery exercise rather than assuming a target.
 
-## 10.3 Suggested measurement record
+### 10.3 Suggested measurement record
 
 | Metric | Actual result |
 |---|---|
@@ -822,7 +845,7 @@ Measure actual times during the recovery exercise rather than assuming a target.
 
 ---
 
-# 11. Operational Safety Checklist
+## 11. Operational Safety Checklist
 
 Before a backup:
 
@@ -871,7 +894,7 @@ It removes named Docker volumes and can destroy all lab database data.
 
 ---
 
-# 12. Current Project Progress
+## 12. Current Project Progress
 
 | Phase | Activity | Status |
 |---|---|---|
@@ -888,7 +911,7 @@ It removes named Docker volumes and can destroy all lab database data.
 
 ---
 
-# 13. Future Improvements
+## 13. Future Improvements
 
 After the basic PITR exercise passes, consider extending the lab with:
 
@@ -903,7 +926,7 @@ After the basic PITR exercise passes, consider extending the lab with:
 9. MySQL Router and application reconnection tests.
 10. Disaster recovery documentation and recovery drills.
 
-## Final architecture goal
+### 13.1 Final architecture goal
 
 ```text
 MySQL Primary
@@ -929,5 +952,3 @@ MySQL Primary
 **Final objective:** Demonstrate that a database can be recovered from a full backup, replayed to a selected point in time, validated, and measured against defined RPO/RTO targets.
 
 **Lab note:** This is a learning environment. A production deployment also needs off-site backups, access controls, encryption, monitoring, tested failover procedures and independent backup verification.
-#   M Y S Q _ R u p l i c a t i o n _ P I T R _ D R _ a u t o m a t e d  
- 

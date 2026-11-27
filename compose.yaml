@@ -1,0 +1,147 @@
+
+services:
+  mysql-primary:
+    image: mysql:8.4
+    container_name: mysql-primary
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "3307:3306"
+    command:
+      - --server-id=101
+      - --port=3306
+      - --bind-address=0.0.0.0
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-expire-logs-seconds=604800
+      - --max-connections=200
+      - --default-storage-engine=InnoDB
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --slow-query-log=ON
+      - --long-query-time=2
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --log-replica-updates=ON
+    volumes:
+      - mysql_primary_data:/var/lib/mysql
+      - ./backups:/backups
+    networks:
+      - mysql-dr-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  mysql-replica:
+    image: mysql:8.4
+    container_name: mysql-replica
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "3308:3306"
+    command:
+      - --server-id=102
+      - --port=3306
+      - --bind-address=0.0.0.0
+      - --log-bin=mysql-bin
+      - --relay-log=mysql-relay-bin
+      - --binlog-format=ROW
+      - --binlog-expire-logs-seconds=604800
+      - --max-connections=200
+      - --default-storage-engine=InnoDB
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --slow-query-log=ON
+      - --long-query-time=2
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --log-replica-updates=ON
+      - --read-only=ON
+      - --super-read-only=ON
+    volumes:
+      - mysql_replica_data:/var/lib/mysql
+    networks:
+      - mysql-dr-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  mysql-dr:
+    image: mysql:8.4
+    container_name: mysql-dr
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "3309:3306"
+    command:
+      - --server-id=103
+      - --port=3306
+      - --bind-address=0.0.0.0
+      - --log-bin=mysql-bin
+      - --relay-log=mysql-dr-relay-bin
+      - --binlog-format=ROW
+      - --binlog-expire-logs-seconds=604800
+      - --max-connections=200
+      - --default-storage-engine=InnoDB
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --slow-query-log=ON
+      - --long-query-time=2
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --log-replica-updates=ON
+      - --read-only=ON
+      - --super-read-only=ON
+    volumes:
+      - mysql_dr_data:/var/lib/mysql
+    networks:
+      - mysql-dr-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+  mysql-recovery:
+    image: mysql:8.4
+    container_name: mysql-recovery
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    ports:
+      - "3310:3306"
+    command:
+      - --server-id=104
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+    volumes:
+      - mysql_recovery_data:/var/lib/mysql
+    networks:
+      - mysql-dr-network
+
+volumes:
+  mysql_primary_data:
+  mysql_replica_data:
+  mysql_dr_data:
+  mysql_recovery_data:
+
+networks:
+  mysql-dr-network:
+    driver: bridge
